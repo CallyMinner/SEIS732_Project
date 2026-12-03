@@ -1,0 +1,475 @@
+-- SEIS 732 Fall 2026 — Project P3
+-- Seattle Public Library sampled checkout dataset
+-- BigQuery project: universal-code-508122-p8
+-- Dataset: books_project
+
+-- NOTE: books_final is a separate supporting P2 table built from
+-- books_curated. It is NOT an input to books_serving and was not rebuilt
+-- during the P3 same-input reproducibility test.
+--
+-- RUN ORDER:
+-- 1. Run the P2 Curated creation SQL (P2 SQL documentation, Section 2.1).
+-- 2. Run Section 1 below to create/replace the P3 Serving table.
+-- 3. Run Section 2 validation and independent report check.
+-- 4. For the full same-input rerun, first save the existing Serving output
+--    using Section 3A, then rerun P2 Section 2.1, rerun Section 1, and run
+--    Section 3B. Do NOT recreate the snapshot between the rebuild and compare.
+-- 5. Run the isolated test-copy change and restoration steps in Section 4.
+-- 6. Section 5 is a supplementary reporting-layer material-type test;
+--    it does not replace or modify production Curated or Serving.
+
+-- ================================================================
+-- SECTION 1 — PRODUCTION SERVING TABLE
+-- Audience: independent publishing house acquisition committee.
+-- Report purpose: annual patterns in sampled SPL checkout activity.
+-- One row: one checkout year and one combination of title, creator,
+-- subjects, ISBN, publisher, publication year, material type,
+-- checkout type, and usage class.
+-- ================================================================
+
+CREATE OR REPLACE TABLE
+  `universal-code-508122-p8.books_project.books_serving` AS
+SELECT
+  checkoutyear,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear,
+  materialtype,
+  checkouttype,
+  usageclass,
+  SUM(checkouts) AS annual_checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_curated`
+GROUP BY
+  checkoutyear,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear,
+  materialtype,
+  checkouttype,
+  usageclass;
+
+-- ================================================================
+-- SECTION 2 — SERVING VALIDATION AND INDEPENDENT REPORT CHECK
+-- ================================================================
+
+-- 2A. Validate the declared Serving grain: no repeated combinations
+-- across the ten descriptive/key fields.
+SELECT
+  COUNT(*) AS repeated_groups
+FROM (
+  SELECT
+    checkoutyear,
+    title,
+    creator,
+    subjects,
+    isbn,
+    publisher,
+    publicationyear,
+    materialtype,
+    checkouttype,
+    usageclass
+  FROM
+    `universal-code-508122-p8.books_project.books_serving`
+  GROUP BY
+    checkoutyear,
+    title,
+    creator,
+    subjects,
+    isbn,
+    publisher,
+    publicationyear,
+    materialtype,
+    checkouttype,
+    usageclass
+  HAVING COUNT(*) > 1
+);
+
+-- 2B. Independent check for 2020:
+-- Expected value is calculated from Curated; observed value from Serving.
+WITH
+  expected AS (
+    SELECT SUM(checkouts) AS expected_2020_checkouts
+    FROM `universal-code-508122-p8.books_project.books_curated`
+    WHERE checkoutyear = 2020
+  ),
+  observed AS (
+    SELECT SUM(annual_checkouts) AS observed_2020_checkouts
+    FROM `universal-code-508122-p8.books_project.books_serving`
+    WHERE checkoutyear = 2020
+  )
+SELECT
+  expected_2020_checkouts,
+  observed_2020_checkouts,
+  observed_2020_checkouts - expected_2020_checkouts AS difference,
+  observed_2020_checkouts = expected_2020_checkouts AS passed
+FROM expected
+CROSS JOIN observed;
+
+-- ================================================================
+-- SECTION 3 — SAME-INPUT REPRODUCIBILITY TEST
+-- ================================================================
+
+-- 3A. Run once before rebuilding Curated from Raw.
+-- This preserves the original Serving output for comparison.
+CREATE OR REPLACE TABLE
+  `universal-code-508122-p8.books_project.books_serving_before_rerun` AS
+SELECT *
+FROM
+  `universal-code-508122-p8.books_project.books_serving`;
+
+-- 3B. Full source-to-Serving rerun performed:
+-- books_final was not rebuilt because it is a separate supporting P2 table and is not an input to the P3 Serving table.
+
+WITH
+  before_only AS (
+    SELECT *
+    FROM `universal-code-508122-p8.books_project.books_serving_before_rerun`
+    EXCEPT DISTINCT
+    SELECT *
+    FROM `universal-code-508122-p8.books_project.books_serving`
+  ),
+  after_only AS (
+    SELECT *
+    FROM `universal-code-508122-p8.books_project.books_serving`
+    EXCEPT DISTINCT
+    SELECT *
+    FROM `universal-code-508122-p8.books_project.books_serving_before_rerun`
+  )
+SELECT
+  (SELECT COUNT(*) FROM before_only) AS rows_only_in_before,
+  (SELECT COUNT(*) FROM after_only) AS rows_only_in_rerun;
+
+-- ================================================================
+-- SECTION 4 — CONTROLLED CHANGE AND RESTORATION TEST
+-- All changes occur in a separate Raw test copy. Production tables
+-- books, books_curated, and books_serving are not changed by this test.
+-- ================================================================
+
+-- 4A. Create isolated Raw test copy.
+CREATE OR REPLACE TABLE
+  `universal-code-508122-p8.books_project.books_p3_test` AS
+SELECT *
+FROM
+  `universal-code-508122-p8.books_project.books`;
+
+-- 4B. Confirm the intended test row is unique and currently has 1 checkout.
+SELECT
+  COUNT(*) AS matching_rows,
+  MIN(checkouts) AS original_checkouts,
+  MAX(checkouts) AS max_original_checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_p3_test`
+WHERE
+  checkoutmonth = 1
+  AND checkoutyear = 2025
+  AND title = 'The lost peg leg mine / by Carl Barks'
+  AND creator = 'Barks, Carl, 1901-2000,'
+  AND isbn = '1683960939, 9781683960935'
+  AND publisher = 'Fantagraphics Books,'
+  AND publicationyear = '[2018]'
+  AND materialtype = 'BOOK'
+  AND checkouttype = 'Horizon'
+  AND usageclass = 'Physical'
+  AND subjects = 'Duck Donald Fictitious character Comic books strips etc, McDuck Scrooge Fictitious character Comic books strips etc, Dewey Disney character Comic books strips etc, Louie Disney character Comic books strips etc, Huey Disney character Comic books strips etc, Ducks Comic books strips etc, Uncles Comic books strips etc, Nephews Comic books strips etc, Comics Graphic works';
+
+-- 4C. Change only the one identified test-copy row from 1 to 2.
+UPDATE
+  `universal-code-508122-p8.books_project.books_p3_test`
+SET checkouts = 2
+WHERE
+  checkoutmonth = 1
+  AND checkoutyear = 2025
+  AND title = 'The lost peg leg mine / by Carl Barks'
+  AND creator = 'Barks, Carl, 1901-2000,'
+  AND isbn = '1683960939, 9781683960935'
+  AND publisher = 'Fantagraphics Books,'
+  AND publicationyear = '[2018]'
+  AND materialtype = 'BOOK'
+  AND checkouttype = 'Horizon'
+  AND usageclass = 'Physical'
+  AND subjects = 'Duck Donald Fictitious character Comic books strips etc, McDuck Scrooge Fictitious character Comic books strips etc, Dewey Disney character Comic books strips etc, Louie Disney character Comic books strips etc, Huey Disney character Comic books strips etc, Ducks Comic books strips etc, Uncles Comic books strips etc, Nephews Comic books strips etc, Comics Graphic works';
+
+-- 4D. Build test Curated from the changed Raw test copy.
+CREATE OR REPLACE TABLE
+  `universal-code-508122-p8.books_project.books_curated_p3_test` AS
+SELECT
+  usageclass,
+  checkouttype,
+  materialtype,
+  checkoutyear,
+  checkoutmonth,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear,
+  SUM(checkouts) AS checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_p3_test`
+GROUP BY
+  usageclass,
+  checkouttype,
+  materialtype,
+  checkoutyear,
+  checkoutmonth,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear;
+
+-- 4E. Build test Serving from changed test Curated.
+CREATE OR REPLACE TABLE
+  `universal-code-508122-p8.books_project.books_serving_p3_test` AS
+SELECT
+  checkoutyear,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear,
+  materialtype,
+  checkouttype,
+  usageclass,
+  SUM(checkouts) AS annual_checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_curated_p3_test`
+GROUP BY
+  checkoutyear,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear,
+  materialtype,
+  checkouttype,
+  usageclass;
+
+-- 4F. Inspect the affected record in Curated and Serving (production vs test).
+SELECT
+  'production_curated' AS table_version,
+  SUM(checkouts) AS checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_curated`
+WHERE checkoutyear = 2025
+  AND checkoutmonth = 1
+  AND title = 'The lost peg leg mine / by Carl Barks'
+UNION ALL
+SELECT
+  'test_curated' AS table_version,
+  SUM(checkouts) AS checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_curated_p3_test`
+WHERE checkoutyear = 2025
+  AND checkoutmonth = 1
+  AND title = 'The lost peg leg mine / by Carl Barks'
+UNION ALL
+SELECT
+  'production_serving' AS table_version,
+  SUM(annual_checkouts) AS checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+WHERE checkoutyear = 2025
+  AND title = 'The lost peg leg mine / by Carl Barks'
+UNION ALL
+SELECT
+  'test_serving' AS table_version,
+  SUM(annual_checkouts) AS checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_serving_p3_test`
+WHERE checkoutyear = 2025
+  AND title = 'The lost peg leg mine / by Carl Barks';
+
+-- 4G. Restore the test-copy input row to its original value of 1.
+UPDATE
+  `universal-code-508122-p8.books_project.books_p3_test`
+SET checkouts = 1
+WHERE
+  checkoutmonth = 1
+  AND checkoutyear = 2025
+  AND title = 'The lost peg leg mine / by Carl Barks'
+  AND creator = 'Barks, Carl, 1901-2000,'
+  AND isbn = '1683960939, 9781683960935'
+  AND publisher = 'Fantagraphics Books,'
+  AND publicationyear = '[2018]'
+  AND materialtype = 'BOOK'
+  AND checkouttype = 'Horizon'
+  AND usageclass = 'Physical'
+  AND subjects = 'Duck Donald Fictitious character Comic books strips etc, McDuck Scrooge Fictitious character Comic books strips etc, Dewey Disney character Comic books strips etc, Louie Disney character Comic books strips etc, Huey Disney character Comic books strips etc, Ducks Comic books strips etc, Uncles Comic books strips etc, Nephews Comic books strips etc, Comics Graphic works';
+
+-- 4H. Rebuild test Curated and test Serving from the restored test Raw.
+CREATE OR REPLACE TABLE
+  `universal-code-508122-p8.books_project.books_curated_p3_test` AS
+SELECT
+  usageclass,
+  checkouttype,
+  materialtype,
+  checkoutyear,
+  checkoutmonth,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear,
+  SUM(checkouts) AS checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_p3_test`
+GROUP BY
+  usageclass,
+  checkouttype,
+  materialtype,
+  checkoutyear,
+  checkoutmonth,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear;
+
+CREATE OR REPLACE TABLE
+  `universal-code-508122-p8.books_project.books_serving_p3_test` AS
+SELECT
+  checkoutyear,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear,
+  materialtype,
+  checkouttype,
+  usageclass,
+  SUM(checkouts) AS annual_checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_curated_p3_test`
+GROUP BY
+  checkoutyear,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear,
+  materialtype,
+  checkouttype,
+  usageclass;
+
+-- 4I. Compare production Serving with restored test Serving.
+WITH
+  production_only AS (
+    SELECT *
+    FROM `universal-code-508122-p8.books_project.books_serving`
+    EXCEPT DISTINCT
+    SELECT *
+    FROM `universal-code-508122-p8.books_project.books_serving_p3_test`
+  ),
+  restored_test_only AS (
+    SELECT *
+    FROM `universal-code-508122-p8.books_project.books_serving_p3_test`
+    EXCEPT DISTINCT
+    SELECT *
+    FROM `universal-code-508122-p8.books_project.books_serving`
+  )
+SELECT
+  (SELECT COUNT(*) FROM production_only) AS rows_only_in_production,
+  (SELECT COUNT(*) FROM restored_test_only) AS rows_only_in_restored_test;
+
+
+-- ================================================================
+-- SECTION 5 — SUPPLEMENTARY MATERIAL-TYPE STANDARDIZATION TEST
+-- Reporting-layer test only; production Curated and Serving remain unchanged.
+-- ================================================================
+
+CREATE OR REPLACE TABLE
+  `universal-code-508122-p8.books_project.books_serving_materialtype_test` AS
+SELECT
+  checkoutyear,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear,
+  UPPER(TRIM(materialtype)) AS materialtype_standardized,
+  checkouttype,
+  usageclass,
+  SUM(checkouts) AS annual_checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_curated`
+GROUP BY
+  checkoutyear,
+  title,
+  creator,
+  subjects,
+  isbn,
+  publisher,
+  publicationyear,
+  materialtype_standardized,
+  checkouttype,
+  usageclass;
+
+-- 5A. Validate total checkouts, selected standardized categories,
+-- output row count, distinct material types, and grain uniqueness.
+WITH
+  totals AS (
+    SELECT
+      SUM(annual_checkouts) AS total_sampled_checkouts,
+      SUM(IF(materialtype_standardized = 'EBOOK',
+             annual_checkouts, 0)) AS ebook_checkouts,
+      SUM(IF(materialtype_standardized = 'AUDIOBOOK',
+             annual_checkouts, 0)) AS audiobook_checkouts,
+      COUNT(*) AS serving_rows,
+      COUNT(DISTINCT materialtype_standardized) AS standardized_material_types
+    FROM
+      `universal-code-508122-p8.books_project.books_serving_materialtype_test`
+  ),
+  duplicate_groups AS (
+    SELECT COUNT(*) AS repeated_groups
+    FROM (
+      SELECT
+        checkoutyear,
+        title,
+        creator,
+        subjects,
+        isbn,
+        publisher,
+        publicationyear,
+        materialtype_standardized,
+        checkouttype,
+        usageclass
+      FROM
+        `universal-code-508122-p8.books_project.books_serving_materialtype_test`
+      GROUP BY
+        checkoutyear,
+        title,
+        creator,
+        subjects,
+        isbn,
+        publisher,
+        publicationyear,
+        materialtype_standardized,
+        checkouttype,
+        usageclass
+      HAVING COUNT(*) > 1
+    )
+  )
+SELECT *
+FROM totals
+CROSS JOIN duplicate_groups;
+
+--
+-- The Curated source retains the original labels. The test Serving output
+-- consolidates EBOOK/Ebook and AUDIOBOOK/Audiobook via UPPER(TRIM()).
