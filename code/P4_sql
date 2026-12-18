@@ -1,0 +1,234 @@
+-- Annual summary
+SELECT
+  checkoutyear,
+  SUM(annual_checkouts) AS annual_sampled_checkouts,
+  COUNT(*) AS serving_rows,
+  COUNT(DISTINCT title) AS distinct_title_labels
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+GROUP BY
+  checkoutyear
+ORDER BY
+  checkoutyear;
+
+-- Material types that stand out
+SELECT
+  UPPER(TRIM(materialtype)) AS standardized_material_type,
+  SUM(annual_checkouts) AS annual_sampled_checkouts,
+  COUNT(DISTINCT title) AS distinct_title_labels,
+  COUNT(DISTINCT checkoutyear) AS years_present
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+GROUP BY
+  standardized_material_type
+ORDER BY
+  annual_sampled_checkouts DESC
+LIMIT 10;
+
+
+-- How have formats changed over time
+SELECT
+  checkoutyear,
+  UPPER(TRIM(materialtype)) AS material_type,
+  SUM(annual_checkouts) AS sampled_checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+WHERE
+  UPPER(TRIM(materialtype)) IN (
+    'BOOK',
+    'EBOOK',
+    'AUDIOBOOK',
+    'VIDEODISC',
+    'SOUNDDISC'
+  )
+GROUP BY
+  checkoutyear,
+  material_type
+ORDER BY
+  checkoutyear,
+  material_type;
+
+
+SELECT
+  checkoutyear,
+  UPPER(TRIM(materialtype)) AS material_type,
+  SUM(annual_checkouts) AS sampled_checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+WHERE
+  UPPER(TRIM(materialtype)) IN (
+    'BOOK',
+    'EBOOK',
+    'AUDIOBOOK',
+    'VIDEODISC',
+    'SOUNDDISC'
+  )
+  AND checkoutyear BETWEEN 2016 AND 2025
+GROUP BY
+  checkoutyear,
+  material_type
+ORDER BY
+  checkoutyear,
+  material_type;
+
+
+-- Title versus creator
+SELECT
+  title,
+  creator,
+  SUM(annual_checkouts) AS sampled_checkouts_2006_2025,
+  COUNT(DISTINCT checkoutyear) AS years_with_sampled_checkouts,
+  COUNT(DISTINCT UPPER(TRIM(materialtype))) AS material_types
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+WHERE
+  title IS NOT NULL
+  AND TRIM(title) != ''
+GROUP BY
+  title,
+  creator
+ORDER BY
+  sampled_checkouts_2006_2025 DESC
+LIMIT 15;
+
+-- Refined
+SELECT
+  title,
+  creator,
+  SUM(annual_checkouts) AS sampled_book_checkouts_2006_2025,
+  COUNT(DISTINCT checkoutyear) AS years_with_sampled_checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+WHERE
+  UPPER(TRIM(materialtype)) = 'BOOK'
+  AND title IS NOT NULL
+  AND TRIM(title) != ''
+  AND LOWER(TRIM(title)) NOT IN (
+    '<unknown title>',
+    'unknown title'
+  )
+GROUP BY
+  title,
+  creator
+ORDER BY
+  sampled_book_checkouts_2006_2025 DESC
+LIMIT 15;
+
+
+SELECT
+  CASE
+    WHEN REGEXP_CONTAINS(
+      LOWER(TRIM(title)),
+      r'^uncataloged folder or bag'
+    ) THEN 'Uncataloged folder or bag'
+    WHEN title IS NULL OR TRIM(title) = '' THEN 'Missing title'
+    WHEN LOWER(TRIM(title)) IN ('<unknown title>', 'unknown title')
+      THEN 'Unknown title'
+    ELSE 'Other book title records'
+  END AS title_quality_group,
+  SUM(annual_checkouts) AS sampled_book_checkouts,
+  COUNT(*) AS serving_rows,
+  COUNT(DISTINCT checkoutyear) AS years_present
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+WHERE
+  UPPER(TRIM(materialtype)) = 'BOOK'
+GROUP BY
+  title_quality_group
+ORDER BY
+  sampled_book_checkouts DESC;
+
+
+SELECT
+  CASE
+    WHEN REGEXP_CONTAINS(
+      LOWER(TRIM(title)),
+      r'^uncataloged folder or bag'
+    ) THEN 'Uncataloged folder or bag'
+    WHEN title IS NULL OR TRIM(title) = ''
+      THEN 'Missing title'
+    WHEN LOWER(TRIM(title)) IN (
+      '<unknown title>',
+      'unknown title'
+    ) THEN 'Unknown title'
+    ELSE 'Other book title records'
+  END AS title_quality_group,
+  SUM(annual_checkouts) AS sampled_checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+WHERE
+  UPPER(TRIM(materialtype)) = 'BOOK'
+GROUP BY
+  title_quality_group
+ORDER BY
+  sampled_checkouts DESC;
+
+-- Material Type
+SELECT
+  checkoutyear,
+  CASE
+    WHEN UPPER(TRIM(materialtype)) IN ('EBOOK', 'AUDIOBOOK')
+      THEN 'Digital'
+    WHEN UPPER(TRIM(materialtype)) IN ('BOOK', 'VIDEODISC', 'SOUNDDISC')
+      THEN 'Physical'
+  END AS format_group,
+  SUM(annual_checkouts) AS sampled_checkouts
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+WHERE
+  UPPER(TRIM(materialtype)) IN (
+    'EBOOK',
+    'AUDIOBOOK',
+    'BOOK',
+    'VIDEODISC',
+    'SOUNDDISC'
+  )
+GROUP BY
+  checkoutyear,
+  format_group
+ORDER BY
+  checkoutyear,
+  format_group;
+
+-- Subject
+SELECT
+  subjects,
+  SUM(annual_checkouts) AS sampled_checkouts,
+  COUNT(DISTINCT title) AS distinct_title_labels,
+  COUNT(DISTINCT checkoutyear) AS years_present
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+WHERE
+  subjects IS NOT NULL
+  AND TRIM(subjects) != ''
+GROUP BY
+  subjects
+ORDER BY
+  sampled_checkouts DESC
+LIMIT 25;
+
+
+-- Cleaned
+SELECT
+  subjects,
+  SUM(annual_checkouts) AS sampled_checkouts,
+  COUNT(DISTINCT title) AS distinct_title_labels,
+  COUNT(DISTINCT checkoutyear) AS years_present
+FROM
+  `universal-code-508122-p8.books_project.books_serving`
+WHERE
+  subjects IS NOT NULL
+  AND TRIM(subjects) != ''
+  AND REGEXP_CONTAINS(
+    LOWER(subjects),
+    r'fiction|fantasy|mystery|romance|thriller|suspense|science fiction|juvenile|biography|autobiography|cooking|food|historical fiction'
+  )
+  AND NOT REGEXP_CONTAINS(
+    LOWER(subjects),
+    r'publisher|books on tape|random house|harpercollins|penguin group'
+  )
+GROUP BY
+  subjects
+ORDER BY
+  sampled_checkouts DESC
+LIMIT 25;
