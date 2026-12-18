@@ -5,6 +5,8 @@ Graduate project looking at book and literary trends to help an indie publishing
 
 The project carries one approved business need and dataset through design, implementation, reliability, quality, governed access, documentation, and delivery.
 
+Product: https://datastudio.google.com/reporting/c31e7255-8dc4-4ef9-a2db-546e0b8853f9 
+
 
 ## Project Milestones
 
